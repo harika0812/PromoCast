@@ -7,12 +7,24 @@ from .ingestion import (
     DataValidationError,
     load_raw_datasets,
 )
+from .feature_engineering import (
+    ChronologicalSplit,
+    build_sales_features,
+    chronological_train_validation_split,
+)
 from .preprocessing import (
     OilMissingStrategy,
     PreparedData,
     build_holiday_store_features,
+    build_holiday_store_mapping,
     load_and_prepare,
     prepare_forecasting_data,
+)
+from .postgres_ingestion import (
+    ImportReport,
+    PostgresIngestionError,
+    import_csv_datasets,
+    import_csvs_from_environment,
 )
 from .validation import (
     JoinAudit,
@@ -29,11 +41,19 @@ __all__ = [
     "DATE_COLUMNS",
     "REQUIRED_COLUMNS",
     "DataValidationError",
+    "ChronologicalSplit",
     "JoinAudit",
+    "ImportReport",
     "OilMissingStrategy",
+    "PostgresIngestionError",
     "PreparedData",
     "build_data_quality_summary",
     "build_holiday_store_features",
+    "build_holiday_store_mapping",
+    "build_sales_features",
+    "chronological_train_validation_split",
+    "import_csv_datasets",
+    "import_csvs_from_environment",
     "left_join_many_to_one",
     "load_and_prepare",
     "load_raw_datasets",

@@ -38,15 +38,14 @@ class PreparedData:
     sales_review_flags: pd.Series
 
 
-def build_holiday_store_features(
+def _map_holiday_rows_to_stores(
     holidays_events: pd.DataFrame,
     stores: pd.DataFrame,
 ) -> pd.DataFrame:
-    """Map national, regional, and local events to stores and aggregate per key.
+    """Map each source event row to stores in its geographic scope.
 
     National events map to every store; regional events match ``locale_name``
-    to store ``state``; local events match it to store ``city``. Transferred
-    status is retained as a separate count and boolean summary.
+    to store ``state``; local events match it to store ``city``.
     """
     event_columns = {
         "date",
@@ -66,6 +65,12 @@ def build_holiday_store_features(
         )
     if not pd.api.types.is_datetime64_any_dtype(holidays_events["date"].dtype):
         raise DataValidationError("holidays_events.date must be parsed as datetime")
+    if holidays_events[["date", "locale", "locale_name", "transferred"]].isna().any(
+        axis=None
+    ):
+        raise DataValidationError(
+            "Holiday date, locale, locale_name, and transferred values cannot be null"
+        )
     if stores["store_nbr"].isna().any() or stores["store_nbr"].duplicated().any():
         raise DataValidationError("stores.store_nbr must be non-null and unique")
 
@@ -80,7 +85,7 @@ def build_holiday_store_features(
     location_columns = ["store_nbr", "state", "city"]
     locations = stores[location_columns].drop_duplicates()
     events = holidays_events.copy()
-    events["_event_row_id"] = range(len(events))
+    events["_source_row_number"] = range(1, len(events) + 1)
 
     national = events.loc[events["locale"].eq("National")].copy()
     if not national.empty:
@@ -125,6 +130,53 @@ def build_holiday_store_features(
     mapped = pd.concat([national_map, regional, local], ignore_index=True)
     if mapped.empty:
         return pd.DataFrame(
+            columns=list(events.columns) + ["store_nbr", "state", "city"]
+        )
+
+    missing_rows = set(events["_source_row_number"]) - set(
+        mapped["_source_row_number"]
+    )
+    if missing_rows:
+        raise DataValidationError(
+            f"Holiday source rows have no store mapping: {sorted(missing_rows)}"
+        )
+    if mapped.duplicated(["_source_row_number", "store_nbr"]).any():
+        raise DataValidationError("Holiday event-to-store mapping contains duplicates")
+    return mapped
+
+
+def build_holiday_store_mapping(
+    holidays_events: pd.DataFrame,
+    stores: pd.DataFrame,
+) -> pd.DataFrame:
+    """Build event-to-store associations with one-based source row numbers."""
+    mapped = _map_holiday_rows_to_stores(holidays_events, stores)
+    if mapped.empty:
+        return pd.DataFrame(
+            {
+                "source_row_number": pd.Series(dtype="int64"),
+                "store_nbr": pd.Series(dtype="int64"),
+            }
+        )
+    return (
+        mapped[["_source_row_number", "store_nbr"]]
+        .rename(columns={"_source_row_number": "source_row_number"})
+        .sort_values(["source_row_number", "store_nbr"], kind="stable")
+        .reset_index(drop=True)
+    )
+
+
+def build_holiday_store_features(
+    holidays_events: pd.DataFrame,
+    stores: pd.DataFrame,
+) -> pd.DataFrame:
+    """Aggregate scoped holiday events to one row per date and store.
+
+    Transferred status is retained as a separate count and boolean summary.
+    """
+    mapped = _map_holiday_rows_to_stores(holidays_events, stores)
+    if mapped.empty:
+        return pd.DataFrame(
             columns=[
                 "date",
                 "store_nbr",
@@ -135,11 +187,10 @@ def build_holiday_store_features(
                 "holiday_descriptions",
             ]
         )
-
     features = (
         mapped.groupby(["date", "store_nbr"], as_index=False, sort=False)
         .agg(
-            holiday_event_count=("_event_row_id", "size"),
+            holiday_event_count=("_source_row_number", "size"),
             holiday_event_types=(
                 "type",
                 lambda values: tuple(sorted(set(values.dropna().astype(str)))),

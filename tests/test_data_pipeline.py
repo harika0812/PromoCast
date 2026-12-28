@@ -12,6 +12,7 @@ from src.data import (
     DATE_COLUMNS,
     OilMissingStrategy,
     build_holiday_store_features,
+    build_holiday_store_mapping,
     left_join_many_to_one,
     load_raw_datasets,
     prepare_forecasting_data,
@@ -19,6 +20,7 @@ from src.data import (
     validate_datasets,
     validate_store_references,
 )
+from src.data.postgres_ingestion import _validate_database_constraints
 
 
 def _sample_datasets() -> dict[str, pd.DataFrame]:
@@ -140,6 +142,18 @@ def test_business_keys_and_store_references_are_validated() -> None:
         validate_store_references(datasets)
 
 
+def test_postgres_contract_rejects_cross_split_duplicate_ids_and_negative_sales() -> None:
+    datasets = _sample_datasets()
+    datasets["test"].loc[0, "id"] = datasets["train"].loc[0, "id"]
+    with pytest.raises(DataValidationError, match="unique across train and test"):
+        _validate_database_constraints(datasets)
+
+    datasets = _sample_datasets()
+    datasets["train"].loc[0, "sales"] = -1
+    with pytest.raises(DataValidationError, match="sales targets must be nonnegative"):
+        _validate_database_constraints(datasets)
+
+
 def test_schema_types_and_quality_summary_are_checked() -> None:
     datasets = _sample_datasets()
 
@@ -173,6 +187,21 @@ def test_holiday_events_are_scoped_before_aggregation() -> None:
     assert state_and_city_events["holiday_event_count"] == 2
     assert state_and_city_events["holiday_transferred_event_count"] == 1
     assert state_and_city_events["holiday_has_transferred_event"]
+
+
+def test_holiday_mapping_preserves_one_based_source_row_numbers() -> None:
+    datasets = _sample_datasets()
+
+    mapping = build_holiday_store_mapping(
+        datasets["holidays_events"], datasets["stores"]
+    )
+
+    assert set(map(tuple, mapping.to_numpy())) == {
+        (1, 1),
+        (1, 2),
+        (2, 1),
+        (3, 1),
+    }
 
 
 def test_many_to_one_join_rejects_right_side_duplicate_keys() -> None:

@@ -95,6 +95,16 @@ The reusable functions in `src/data/` implement the conservative policies above:
 - Sales values and rows are retained. The separate `sales_review_flags`
   series marks high within-family 1.5×IQR candidates for diagnosis; it is not
   included as a model feature.
+- `build_sales_features` in `src/data/feature_engineering.py` creates
+  calendar, store/family, promotion, mapped-event, lag, and rolling-mean
+  features. Sales lags are exact calendar offsets per store/family and rolling
+  means cover prior calendar days. Missing dates are not filled; lags are null
+  when the exact source date is absent and rolling means require a complete
+  window of observed sales.
+  `chronological_train_validation_split` holds out the final dates for
+  walk-forward one-day-ahead evaluation. For a fixed-origin multi-day forecast,
+  later target lags must use recursive predictions rather than actual future
+  targets.
 - Every store, holiday, and oil left join records before/after row counts,
   row delta, and match counts. Prepared train/test row counts must equal their
   source counts.
