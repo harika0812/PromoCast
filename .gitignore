@@ -9,6 +9,12 @@
 !/artifacts/forecasting/multi_origin/run_20261229T050820Z/portfolio_totals.csv
 !/artifacts/forecasting/multi_origin/run_20261229T050820Z/largest_errors_by_origin_model.csv
 !/artifacts/forecasting/multi_origin/run_20261229T050820Z/run_metadata.json
+!/artifacts/forecasting/historical_replay/
+!/artifacts/forecasting/historical_replay/run_2017-06-30_16d_20261229T041710Z/
+!/artifacts/forecasting/historical_replay/run_2017-06-30_16d_20261229T041710Z/validation_predictions.csv
+!/artifacts/forecasting/historical_replay/run_2017-06-30_16d_20261229T041710Z/group_metrics.csv
+!/artifacts/forecasting/historical_replay/run_2017-06-30_16d_20261229T041710Z/model_metrics.csv
+!/artifacts/forecasting/historical_replay/run_2017-06-30_16d_20261229T041710Z/replay_metadata.json
 .env
 .env.*
 !.env.example

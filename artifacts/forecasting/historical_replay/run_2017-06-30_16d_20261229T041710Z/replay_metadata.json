@@ -1,0 +1,13 @@
+{
+  "run_type": "historical_replay_simulation",
+  "is_live_data": false,
+  "data_source": "Kaggle Store Sales historical training CSV",
+  "forecast_origin": "2017-06-30",
+  "forecast_start": "2017-07-01",
+  "forecast_end": "2017-07-16",
+  "horizon_days": 16,
+  "lightgbm_estimators": 100,
+  "primary_metric": "RMSLE",
+  "best_model_by_replay_rmsle": "lightgbm",
+  "known_future_covariate_assumption": "Historical promotions and mapped holiday records are treated as known at the simulated forecast origin."
+}
