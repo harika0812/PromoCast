@@ -3,6 +3,7 @@
 from .connection import (
     DatabaseConfigurationError,
     DatabaseInfo,
+    database_url_configured,
     open_readonly_connection,
     open_validation_readonly_connection,
     open_write_connection,
@@ -12,6 +13,7 @@ from .connection import (
 __all__ = [
     "DatabaseConfigurationError",
     "DatabaseInfo",
+    "database_url_configured",
     "open_readonly_connection",
     "open_validation_readonly_connection",
     "open_write_connection",

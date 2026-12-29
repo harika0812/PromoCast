@@ -100,6 +100,32 @@ def test_process_environment_takes_precedence_over_env_file(
     assert database_connection._database_url() == "postgresql://process-value"
 
 
+def test_streamlit_secret_is_used_when_no_environment_or_env_file_url_exists(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    monkeypatch.delenv("PROMOCAST_DATABASE_URL", raising=False)
+    monkeypatch.setattr(database_connection, "PROJECT_ROOT", tmp_path)
+    monkeypatch.setattr(
+        database_connection,
+        "_streamlit_database_url",
+        lambda: "postgresql://streamlit-value",
+    )
+
+    assert database_connection._database_url() == "postgresql://streamlit-value"
+
+
+def test_database_url_configured_does_not_expose_or_require_connection(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    monkeypatch.delenv("PROMOCAST_DATABASE_URL", raising=False)
+    monkeypatch.setattr(database_connection, "PROJECT_ROOT", tmp_path)
+    monkeypatch.setattr(database_connection, "_streamlit_database_url", lambda: None)
+
+    assert not database_connection.database_url_configured()
+
+
 def test_open_readonly_connection_uses_readonly_session_and_closes(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

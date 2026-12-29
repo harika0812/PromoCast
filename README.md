@@ -248,6 +248,15 @@ The app does not modify the original source files. Promotion and holiday
 comparisons show sales alongside source-file records; they do not establish
 that a promotion or holiday caused a sales change.
 
+For a hosted app, use a managed PostgreSQL service rather than a database
+running on your computer. Configure `PROMOCAST_DATABASE_URL` in the hosting
+provider's secret settings; Streamlit Cloud deployments read it from Streamlit
+secrets. If the deployed app has no complete local CSV bundle and the URL is
+configured, PostgreSQL is selected by default. Keep the connection string and
+local `.streamlit\secrets.toml` out of source control. The hosting environment
+must also receive the required forecast files under `artifacts\forecasting\`;
+that directory is ignored by Git and is not included automatically.
+
 From the project root, install the runtime dependencies and create or refresh
 the forecast CSV:
 

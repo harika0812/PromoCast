@@ -31,7 +31,11 @@ from src.data.preprocessing import (  # noqa: E402
     load_and_prepare,
     prepare_forecasting_data,
 )
-from src.database import DatabaseConfigurationError, verify_database_connection  # noqa: E402
+from src.database import (  # noqa: E402
+    DatabaseConfigurationError,
+    database_url_configured,
+    verify_database_connection,
+)
 from src.data.postgres_ingestion import PostgresIngestionError  # noqa: E402
 from src.forecasting.inference import (  # noqa: E402
     forecast_with_saved_models,
@@ -1480,9 +1484,17 @@ def main() -> None:
 
     st.sidebar.title("PromoCast")
     st.sidebar.caption("Retail analytics data source")
+    local_csv_bundle_available = all(
+        (RAW_DATA_DIR / filename).is_file()
+        for filename in DATASET_FILES.values()
+    )
+    default_data_source_index = (
+        0 if local_csv_bundle_available else int(database_url_configured())
+    )
     data_source = st.sidebar.radio(
         "Sales data source",
         ("CSV files", "PostgreSQL"),
+        index=default_data_source_index,
         key="sales_data_source",
     )
     if data_source == "PostgreSQL" and st.sidebar.button(
