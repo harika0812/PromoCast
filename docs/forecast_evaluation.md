@@ -267,6 +267,25 @@ calibration windows ending in 2014. It does not use a forecast window's actual
 sales to adjust predictions for that same window. A saved calibration run can
 be reused with `--calibration-run-dir` when repeating the analysis.
 
+### Additional raw-sales objective trial
+
+To test whether training directly on sales totals could address the portfolio
+underforecast, a LightGBM Poisson model was compared with the original model on
+four additional 16-day origins in 2017. The existing 2015–2016 evaluation
+windows were not reused. Each forecast used only sales available through its
+origin; future sales were used only for scoring.
+
+| Model | Mean RMSLE | Mean MAE | Mean portfolio bias | Origins with lower RMSLE than original |
+| --- | ---: | ---: | ---: | ---: |
+| Original LightGBM | 0.459945 | 82.14 | -8.94% | — |
+| LightGBM Poisson on raw sales | 2.055360 | 111.12 | -2.25% | 0/4 |
+| Seasonal naive | 0.568071 | 83.46 | -2.54% | — |
+
+The Poisson model brought the total forecast closer to the total actual sales,
+but its store/product forecasts were substantially less accurate. It is not
+adopted. The predictions and scores are preserved under
+`artifacts\forecasting\reliability_trials\run_20261229T055111Z\`.
+
 ## Visuals and reproducibility
 
 Run the evaluation against the saved backtest without retraining:
@@ -299,4 +318,5 @@ The Git-ignored `artifacts\forecasting\evaluation\` directory receives:
   also make percentage/log-scale metrics volatile.
 - LightGBM's aggregate underforecast remains unresolved. Test changes to
   recursive training, high-sales/weekend/promotion features, and target
-  transformation on additional untouched origins before deployment.
+  transformation on further untouched origins before deployment. The additional
+  2017 objective trial did not produce a suitable replacement.

@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from contextlib import contextmanager
-from typing import Iterator
+from typing import Generator
 
 import pandas as pd
 import pytest
@@ -67,10 +67,11 @@ def test_load_postgres_datasets_reuses_source_contract(
     requested_queries: list[str] = []
 
     @contextmanager
-    def fake_connection() -> Iterator[object]:
+    def fake_connection() -> Generator[object, None, None]:
         yield object()
 
-    def fake_read_sql_query(query: str, _connection: object) -> pd.DataFrame:
+    def fake_read_sql_query(query: str, connection: object) -> pd.DataFrame:
+        del connection
         requested_queries.append(query)
         dataset_name = next(
             name for name, dataset_query in postgres_read._DATASET_QUERIES.items()
@@ -78,8 +79,17 @@ def test_load_postgres_datasets_reuses_source_contract(
         )
         return frames[dataset_name].copy()
 
+    def fake_resolve_schema(connection: object, version_id: str | None) -> str:
+        del connection, version_id
+        return "promocast_v2"
+
     monkeypatch.setattr(postgres_read, "open_readonly_connection", fake_connection)
     monkeypatch.setattr(pd, "read_sql_query", fake_read_sql_query)
+    monkeypatch.setattr(
+        postgres_read,
+        "resolve_dataset_schema",
+        fake_resolve_schema,
+    )
 
     datasets = postgres_read.load_postgres_datasets()
 
@@ -90,3 +100,13 @@ def test_load_postgres_datasets_reuses_source_contract(
     assert datasets["train"].loc[0, "sales"] == 12.5
     assert "sales" not in datasets["test"].columns
     assert datasets["test"].loc[0, "date"] == pd.Timestamp("2017-08-16")
+
+
+def test_versioned_reader_queries_use_only_generated_schema_names() -> None:
+    schema_name = "promocast_upload_" + "b" * 32
+
+    queries = postgres_read._queries_for_schema(schema_name)
+
+    assert all(f'"{schema_name}".' in query for query in queries.values())
+    with pytest.raises(postgres_read.DatasetVersionError, match="invalid schema"):
+        postgres_read._queries_for_schema('promocast_upload_bad"; DROP SCHEMA public;--')

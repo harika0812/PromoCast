@@ -27,6 +27,13 @@ from .postgres_ingestion import (
     import_csvs_from_environment,
 )
 from .postgres_read import load_postgres_datasets
+from .postgres_versions import (
+    DatasetVersion,
+    DatasetVersionError,
+    VersionedImportReport,
+    list_postgres_dataset_versions,
+    save_uploaded_dataset_version,
+)
 from .validation import (
     JoinAudit,
     build_data_quality_summary,
@@ -42,12 +49,15 @@ __all__ = [
     "DATE_COLUMNS",
     "REQUIRED_COLUMNS",
     "DataValidationError",
+    "DatasetVersion",
+    "DatasetVersionError",
     "ChronologicalSplit",
     "JoinAudit",
     "ImportReport",
     "OilMissingStrategy",
     "PostgresIngestionError",
     "PreparedData",
+    "VersionedImportReport",
     "build_data_quality_summary",
     "build_holiday_store_features",
     "build_holiday_store_mapping",
@@ -59,8 +69,10 @@ __all__ = [
     "load_and_prepare",
     "load_postgres_datasets",
     "load_raw_datasets",
+    "list_postgres_dataset_versions",
     "prepare_forecasting_data",
     "sales_outlier_review_flags",
+    "save_uploaded_dataset_version",
     "validate_composite_key_uniqueness",
     "validate_datasets",
     "validate_store_references",

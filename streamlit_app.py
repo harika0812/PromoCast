@@ -18,14 +18,21 @@ if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
 from src.dashboard.data import build_dashboard_tables  # noqa: E402
-from src.data import load_postgres_datasets  # noqa: E402
+from src.data import (  # noqa: E402
+    DATASET_FILES,
+    DataValidationError,
+    DatasetVersionError,
+    list_postgres_dataset_versions,
+    load_postgres_datasets,
+    save_uploaded_dataset_version,
+)
 from src.data.preprocessing import (  # noqa: E402
     OilMissingStrategy,
     load_and_prepare,
     prepare_forecasting_data,
 )
-from src.database import DatabaseConfigurationError  # noqa: E402
-from src.database import verify_database_connection  # noqa: E402
+from src.database import DatabaseConfigurationError, verify_database_connection  # noqa: E402
+from src.data.postgres_ingestion import PostgresIngestionError  # noqa: E402
 from src.forecasting.inference import (  # noqa: E402
     forecast_with_saved_models,
     load_forecast_inputs,
@@ -55,9 +62,9 @@ def _load_dashboard_data(data_dir: str) -> dict[str, Any]:
 
 
 @st.cache_data(show_spinner=False)
-def _load_postgres_dashboard_data() -> dict[str, Any]:
+def _load_postgres_dashboard_data(version_id: str) -> dict[str, Any]:
     prepared = prepare_forecasting_data(
-        load_postgres_datasets(),
+        load_postgres_datasets(version_id),
         oil_strategy=OilMissingStrategy.KEEP_MISSING_WITH_FLAG,
     )
     return build_dashboard_tables(prepared.train, prepared.holiday_features)
@@ -1371,6 +1378,118 @@ def main() -> None:
                 f"(schema: {database_info.schema or 'none'})."
             )
 
+    selected_postgres_version_id: str | None = None
+    if data_source == "PostgreSQL":
+        try:
+            dataset_versions = list_postgres_dataset_versions()
+        except DatabaseConfigurationError as error:
+            st.sidebar.error(str(error))
+            st.stop()
+        except psycopg2.Error as error:
+            st.sidebar.error(
+                "Could not list saved PostgreSQL data versions. "
+                f"Details: {str(error).splitlines()[0]}"
+            )
+            st.stop()
+
+        if not dataset_versions:
+            st.sidebar.error("No saved PostgreSQL dataset versions are available.")
+            st.stop()
+        version_labels = {
+            version.version_id: version.display_label
+            for version in dataset_versions
+        }
+        version_ids = list(version_labels)
+        if st.session_state.get("postgres_dataset_version_id") not in version_ids:
+            st.session_state["postgres_dataset_version_id"] = version_ids[0]
+        selected_postgres_version_id = st.sidebar.selectbox(
+            "Saved sales data version",
+            version_ids,
+            format_func=version_labels.__getitem__,
+            key="postgres_dataset_version_id",
+        )
+
+        saved_upload_message = st.session_state.pop(
+            "postgres_upload_success_message",
+            None,
+        )
+        if saved_upload_message:
+            st.sidebar.success(saved_upload_message)
+
+        with st.sidebar.expander("Upload a new dataset version"):
+            st.caption(
+                "Upload all six source CSVs. The data is checked before saving; "
+                "existing versions are retained. This changes dashboard data, "
+                "not the saved forecast model."
+            )
+            upload_generation = st.session_state.get(
+                "postgres_upload_generation",
+                0,
+            )
+            uploaded_files = st.file_uploader(
+                "Required CSV files",
+                type=["csv"],
+                accept_multiple_files=True,
+                key=f"postgres_dataset_upload_{upload_generation}",
+            )
+            uploaded_names = [Path(upload.name).name for upload in uploaded_files]
+            expected_names = set(DATASET_FILES.values())
+            if uploaded_files and set(uploaded_names) != expected_names:
+                missing_names = sorted(expected_names - set(uploaded_names))
+                unexpected_names = sorted(set(uploaded_names) - expected_names)
+                details = []
+                if missing_names:
+                    details.append("missing " + ", ".join(missing_names))
+                if unexpected_names:
+                    details.append("unexpected " + ", ".join(unexpected_names))
+                st.warning("Please select the full set of required files: " + "; ".join(details))
+            if st.button(
+                "Validate and save new version",
+                disabled=(
+                    len(uploaded_names) != len(expected_names)
+                    or set(uploaded_names) != expected_names
+                ),
+                key="save_postgres_dataset_version",
+            ):
+                uploaded_payload = [
+                    (Path(upload.name).name, upload.getvalue())
+                    for upload in uploaded_files
+                ]
+                with st.spinner(
+                    "Checking the files and saving a separate PostgreSQL version..."
+                ):
+                    try:
+                        import_result = save_uploaded_dataset_version(uploaded_payload)
+                    except (DataValidationError, DatasetVersionError) as error:
+                        st.error(f"The uploaded data was not saved: {error}")
+                    except PostgresIngestionError as error:
+                        st.error(f"The uploaded data was not saved: {error}")
+                    except DatabaseConfigurationError as error:
+                        st.error(str(error))
+                    except psycopg2.Error as error:
+                        st.error(
+                            "PostgreSQL could not save this dataset version. "
+                            f"Details: {str(error).splitlines()[0]}"
+                        )
+                    else:
+                        version = import_result.version
+                        row_count = (
+                            import_result.import_report.source_row_counts["train"]
+                            + import_result.import_report.source_row_counts["test"]
+                        )
+                        st.session_state["postgres_dataset_version_id"] = (
+                            version.version_id
+                        )
+                        st.session_state["postgres_upload_generation"] = (
+                            upload_generation + 1
+                        )
+                        st.session_state["postgres_upload_success_message"] = (
+                            f"Saved {version.display_name} as a separate version "
+                            f"({row_count:,} sales rows). Previous versions were kept."
+                        )
+                        _load_postgres_dashboard_data.clear()
+                        st.rerun()
+
     required_raw_files = [
         RAW_DATA_DIR / name
         for name in (
@@ -1393,7 +1512,12 @@ def main() -> None:
     with st.spinner("Loading sales summaries..."):
         try:
             if data_source == "PostgreSQL":
-                tables = _load_postgres_dashboard_data()
+                if selected_postgres_version_id is None:
+                    st.error("Choose a saved PostgreSQL data version.")
+                    st.stop()
+                tables = _load_postgres_dashboard_data(
+                    selected_postgres_version_id
+                )
             else:
                 tables = _load_dashboard_data(str(RAW_DATA_DIR))
         except DatabaseConfigurationError as error:

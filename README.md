@@ -238,9 +238,9 @@ estimate; the estimate is not an observed result, and its displayed dates are
 historical because the test file has no sales values.
 
 By default, the app reads and validates the six local CSVs, then aggregates
-them in memory. It can optionally read dashboard sales data from the imported
-PostgreSQL v2 schema; the forecast still comes from local saved artifacts. The
-app does not modify the original source files. Promotion and holiday
+them in memory. It can optionally read dashboard sales data from a selected
+PostgreSQL dataset version; the forecast still comes from local saved artifacts.
+The app does not modify the original source files. Promotion and holiday
 comparisons show sales alongside source-file records; they do not establish
 that a promotion or holiday caused a sales change.
 
@@ -297,6 +297,16 @@ identical reruns add no duplicates, while partial or changed snapshots fail
 and roll back rather than silently updating or deleting rows. The target v2
 schema must already exist.
 
+The Streamlit app also supports user-provided snapshots. In PostgreSQL mode,
+open **Upload a new dataset version** and select exactly `train.csv`, `test.csv`,
+`stores.csv`, `oil.csv`, `holidays_events.csv`, and `transactions.csv`. The app
+validates the whole set before writing, stages the uploaded files temporarily,
+and saves valid data in a newly generated PostgreSQL schema. The original
+`promocast_v2` data and every previously saved version remain unchanged. After
+saving, choose a version from **Saved sales data version** to use it in the
+dashboard. Versions are retained; each full upload uses additional database
+storage and versions are not deleted automatically.
+
 To run an approved import, point `PROMOCAST_DATABASE_URL` at the intended
 database and call:
 
@@ -311,7 +321,9 @@ report.target_row_counts
 
 The loader refuses to import into the live database named `promocast` unless
 `PROMOCAST_ALLOW_LIVE_IMPORT=1` is explicitly set. Do not set that override
-without separate live-import approval. PostgreSQL integration tests use the
+without separate live-import approval. The Streamlit versioned-upload action is
+a separate explicit user action and does not use this override or replace the
+original v2 snapshot. PostgreSQL integration tests use the
 separate `PROMOCAST_TEST_DATABASE_URL`, are restricted to a database named
 `promocast_schema_validation_*`, and are skipped when that variable is unset:
 
@@ -422,13 +434,13 @@ print(database_info)
 The result contains database, user, schema, and server-version metadata only;
 connection credentials are never included. In the Streamlit app, select
 **PostgreSQL** in the sidebar and click **Test PostgreSQL connection** to
-confirm connectivity. This checks the connection only; it does not confirm
-that the v2 schema is loaded. Install runtime dependencies with
+confirm connectivity. This checks the connection only; loading the selected
+saved dataset version confirms that its tables are readable. Install runtime dependencies with
 `python -m pip install -r requirements.txt`.
 
-The Streamlit dashboard defaults to reading the CSV files. After the v2 schema
-has been created and populated using the documented import process, choose
-**PostgreSQL** under **Sales data source** in the sidebar to read the sales
-tables through a read-only connection. This selection affects dashboard
+The Streamlit dashboard defaults to reading the CSV files. Choose
+**PostgreSQL** under **Sales data source** in the sidebar to select and read a
+saved version through a read-only connection. This selection affects dashboard
 analytics only; the displayed forecast still comes from the local saved
-forecast artifact. No schema creation or CSV import happens when the app starts.
+forecast artifact. No schema creation or CSV import happens when the app starts;
+versioned schemas are created only after the user submits a valid upload.

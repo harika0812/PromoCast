@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import logging
 import os
+import re
 from dataclasses import dataclass
 from io import StringIO
 from pathlib import Path
@@ -225,6 +226,7 @@ def _create_stage_table(
     stage_name: str,
     target_table: str,
     columns: tuple[str, ...],
+    schema_name: str,
 ) -> None:
     """Create a transaction-scoped staging table with target column types."""
     cursor.execute(
@@ -234,7 +236,7 @@ def _create_stage_table(
         ).format(
             sql.Identifier(stage_name),
             sql.SQL(", ").join(map(sql.Identifier, columns)),
-            sql.Identifier(SCHEMA),
+            sql.Identifier(schema_name),
             sql.Identifier(target_table),
         )
     )
@@ -276,6 +278,7 @@ def _insert_stage(
     stage_name: str,
     target_table: str,
     columns: tuple[str, ...],
+    schema_name: str,
 ) -> int:
     """Insert stage rows once; conflicts are reconciled before commit."""
     identifiers = sql.SQL(", ").join(map(sql.Identifier, columns))
@@ -284,7 +287,7 @@ def _insert_stage(
             "INSERT INTO {}.{} ({}) SELECT {} FROM {} "
             "ON CONFLICT DO NOTHING"
         ).format(
-            sql.Identifier(SCHEMA),
+            sql.Identifier(schema_name),
             sql.Identifier(target_table),
             identifiers,
             identifiers,
@@ -300,6 +303,7 @@ def _assert_stage_matches_target(
     target_table: str,
     columns: tuple[str, ...],
     key_columns: tuple[str, ...],
+    schema_name: str,
 ) -> int:
     """Require exact row-count and value equality for a staged source table."""
     cursor.execute(
@@ -308,13 +312,13 @@ def _assert_stage_matches_target(
     expected_count = cursor.fetchone()[0]
     cursor.execute(
         sql.SQL("SELECT COUNT(*) FROM {}.{}").format(
-            sql.Identifier(SCHEMA), sql.Identifier(target_table)
+            sql.Identifier(schema_name), sql.Identifier(target_table)
         )
     )
     actual_count = cursor.fetchone()[0]
     if actual_count != expected_count:
         raise PostgresIngestionError(
-            f"{SCHEMA}.{target_table} has {actual_count} rows; "
+            f"{schema_name}.{target_table} has {actual_count} rows; "
             f"the current source snapshot has {expected_count}"
         )
 
@@ -337,7 +341,7 @@ def _assert_stage_matches_target(
             "WHERE target.{} IS NULL OR ({})"
         ).format(
             sql.Identifier(stage_name),
-            sql.Identifier(SCHEMA),
+            sql.Identifier(schema_name),
             sql.Identifier(target_table),
             join_condition,
             sql.Identifier(key_columns[0]),
@@ -347,7 +351,7 @@ def _assert_stage_matches_target(
     mismatched_rows = cursor.fetchone()[0]
     if mismatched_rows:
         raise PostgresIngestionError(
-            f"{SCHEMA}.{target_table} differs from the current source snapshot "
+            f"{schema_name}.{target_table} differs from the current source snapshot "
             f"for {mismatched_rows} rows"
         )
     return actual_count
@@ -355,47 +359,53 @@ def _assert_stage_matches_target(
 
 def _insert_holiday_mappings(
     cursor: psycopg2.extensions.cursor,
+    schema_name: str,
 ) -> int:
     """Resolve source row identities to generated event IDs and insert mappings."""
     cursor.execute(
-        """
-        INSERT INTO promocast_v2.store_holiday_mapping (store_nbr, event_id)
+        sql.SQL("""
+        INSERT INTO {}.store_holiday_mapping (store_nbr, event_id)
         SELECT mapping.store_nbr, event.event_id
         FROM stage_store_holiday_mapping AS mapping
-        JOIN promocast_v2.holiday_events AS event
+        JOIN {}.holiday_events AS event
           ON event.source_file_sha256 = mapping.source_file_sha256
          AND event.source_row_number = mapping.source_row_number
         ON CONFLICT DO NOTHING
-        """
+        """).format(sql.Identifier(schema_name), sql.Identifier(schema_name))
     )
     return cursor.rowcount
 
 
 def _assert_holiday_mappings_match(
     cursor: psycopg2.extensions.cursor,
+    schema_name: str,
 ) -> int:
     """Reconcile mapping row counts and source-event/store associations."""
     cursor.execute("SELECT COUNT(*) FROM stage_store_holiday_mapping")
     expected_count = cursor.fetchone()[0]
-    cursor.execute("SELECT COUNT(*) FROM promocast_v2.store_holiday_mapping")
+    cursor.execute(
+        sql.SQL("SELECT COUNT(*) FROM {}.store_holiday_mapping").format(
+            sql.Identifier(schema_name)
+        )
+    )
     actual_count = cursor.fetchone()[0]
     if actual_count != expected_count:
         raise PostgresIngestionError(
-            "promocast_v2.store_holiday_mapping has "
+            f"{schema_name}.store_holiday_mapping has "
             f"{actual_count} rows; expected {expected_count} for this source snapshot"
         )
     cursor.execute(
-        """
+        sql.SQL("""
         SELECT COUNT(*)
         FROM stage_store_holiday_mapping AS expected
-        LEFT JOIN promocast_v2.holiday_events AS event
+        LEFT JOIN {}.holiday_events AS event
           ON event.source_file_sha256 = expected.source_file_sha256
          AND event.source_row_number = expected.source_row_number
-        LEFT JOIN promocast_v2.store_holiday_mapping AS actual
+        LEFT JOIN {}.store_holiday_mapping AS actual
           ON actual.store_nbr = expected.store_nbr
          AND actual.event_id = event.event_id
         WHERE event.event_id IS NULL OR actual.event_id IS NULL
-        """
+        """).format(sql.Identifier(schema_name), sql.Identifier(schema_name))
     )
     mismatched_rows = cursor.fetchone()[0]
     if mismatched_rows:
@@ -410,14 +420,15 @@ def _assert_split_counts(
     cursor: psycopg2.extensions.cursor,
     train_count: int,
     test_count: int,
+    schema_name: str,
 ) -> None:
     """Reconcile database sales counts with the original Kaggle splits."""
     cursor.execute(
-        """
+        sql.SQL("""
         SELECT dataset_split, COUNT(*)
-        FROM promocast_v2.fact_sales
+        FROM {}.fact_sales
         GROUP BY dataset_split
-        """
+        """).format(sql.Identifier(schema_name))
     )
     actual_counts = dict(cursor.fetchall())
     expected_counts = {"train": train_count, "test": test_count}
@@ -434,6 +445,8 @@ def _persist_frames(
     data_dir: Path,
     source_hashes: dict[str, str],
     connection: PsycopgConnection,
+    schema_name: str,
+    allow_live_version_import: bool,
 ) -> ImportReport:
     """Write all staged tables atomically, reconcile them, and commit once."""
     if connection.closed:
@@ -451,6 +464,7 @@ def _persist_frames(
             if (
                 database_name == LIVE_DATABASE_NAME
                 and os.environ.get(ALLOW_LIVE_IMPORT_ENV) != "1"
+                and not allow_live_version_import
             ):
                 raise PostgresIngestionError(
                     f"Refusing to import into protected database {LIVE_DATABASE_NAME!r}. "
@@ -465,17 +479,17 @@ def _persist_frames(
                 FROM information_schema.tables
                 WHERE table_schema = %s AND table_type = 'BASE TABLE'
                 """,
-                (SCHEMA,),
+                (schema_name,),
             )
             existing_tables = {row[0] for row in cursor.fetchall()}
             if existing_tables != expected_tables:
                 raise PostgresIngestionError(
-                    f"Expected exactly the v2 tables {sorted(expected_tables)}; "
+                    f"Expected exactly the project tables {sorted(expected_tables)}; "
                     f"found {sorted(existing_tables)}"
                 )
 
             lock_tables = sql.SQL(", ").join(
-                sql.Identifier(SCHEMA, table_name)
+                sql.Identifier(schema_name, table_name)
                 for table_name in sorted(expected_tables)
             )
             cursor.execute(
@@ -498,7 +512,7 @@ def _persist_frames(
                 else:
                     stage_name = f"stage_{target_table}"
                     _create_stage_table(
-                        cursor, stage_name, target_table, columns
+                        cursor, stage_name, target_table, columns, schema_name
                     )
 
             null_marker = ""
@@ -539,10 +553,12 @@ def _persist_frames(
                 stage_name = f"stage_{table_name}"
                 columns = TABLE_COLUMNS[table_name]
                 inserted_rows[table_name] = _insert_stage(
-                    cursor, stage_name, table_name, columns
+                    cursor, stage_name, table_name, columns, schema_name
                 )
 
-            inserted_rows["store_holiday_mapping"] = _insert_holiday_mappings(cursor)
+            inserted_rows["store_holiday_mapping"] = _insert_holiday_mappings(
+                cursor, schema_name
+            )
 
             for table_name in (
                 "dim_stores",
@@ -558,13 +574,15 @@ def _persist_frames(
                     table_name,
                     TABLE_COLUMNS[table_name],
                     TABLE_KEYS[table_name],
+                    schema_name,
                 )
             _assert_split_counts(
                 cursor,
                 len(datasets["train"]),
                 len(datasets["test"]),
+                schema_name,
             )
-            mapping_count = _assert_holiday_mappings_match(cursor)
+            mapping_count = _assert_holiday_mappings_match(cursor, schema_name)
 
             current_hashes = {
                 name: _sha256_file(data_dir / filename)
@@ -619,12 +637,15 @@ def _persist_frames(
 def import_csv_datasets(
     data_dir: str | Path,
     connection: PsycopgConnection,
+    *,
+    schema_name: str = SCHEMA,
+    allow_live_version_import: bool = False,
 ) -> ImportReport:
-    """Load and validate all six CSVs, then atomically import them into v2.
+    """Load and validate all six CSVs, then atomically import them into a project schema.
 
-    Existing rows are never overwritten or deleted. Identical reruns insert no
-    duplicates; a changed snapshot or a partial/conflicting target fails
-    reconciliation and rolls the entire transaction back.
+    Existing rows are never overwritten or deleted. ``schema_name`` may be the
+    original v2 schema or a generated upload-version schema. Live imports into
+    generated version schemas require explicit caller authorization.
 
     The caller owns the connection. It must be idle; this function commits on
     success and rolls back on any error.
@@ -634,6 +655,14 @@ def import_csv_datasets(
     if connection.get_transaction_status() != TRANSACTION_STATUS_IDLE:
         raise PostgresIngestionError(
             "CSV import requires an idle connection so it can own its transaction"
+        )
+    if schema_name != SCHEMA and re.fullmatch(
+        r"promocast_upload_[0-9a-f]{32}", schema_name
+    ) is None:
+        raise PostgresIngestionError("The target PostgreSQL schema name is not allowed.")
+    if allow_live_version_import and schema_name == SCHEMA:
+        raise PostgresIngestionError(
+            "Live version-import authorization is only valid for a generated upload schema."
         )
     source_dir = Path(data_dir)
     source_hashes = {
@@ -650,10 +679,28 @@ def import_csv_datasets(
             "A raw CSV changed while the source files were being loaded"
         )
     frames = _source_frames(datasets, source_hashes)
-    return _persist_frames(frames, datasets, source_dir, source_hashes, connection)
+    return _persist_frames(
+        frames,
+        datasets,
+        source_dir,
+        source_hashes,
+        connection,
+        schema_name,
+        allow_live_version_import,
+    )
 
 
-def import_csvs_from_environment(data_dir: str | Path) -> ImportReport:
+def import_csvs_from_environment(
+    data_dir: str | Path,
+    *,
+    schema_name: str = SCHEMA,
+    allow_live_version_import: bool = False,
+) -> ImportReport:
     """Connect using PROMOCAST_DATABASE_URL and import all six source CSVs."""
     with open_write_connection() as connection:
-        return import_csv_datasets(data_dir, connection)
+        return import_csv_datasets(
+            data_dir,
+            connection,
+            schema_name=schema_name,
+            allow_live_version_import=allow_live_version_import,
+        )

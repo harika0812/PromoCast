@@ -6,6 +6,12 @@ import pandas as pd
 
 from ..database import open_readonly_connection
 from .ingestion import DATE_COLUMNS
+from .postgres_ingestion import SCHEMA
+from .postgres_versions import (
+    UPLOAD_SCHEMA_PATTERN,
+    DatasetVersionError,
+    resolve_dataset_schema,
+)
 
 
 _DATASET_QUERIES: dict[str, str] = {
@@ -45,16 +51,34 @@ _NUMERIC_COLUMNS: dict[str, tuple[str, ...]] = {
 }
 
 
-def load_postgres_datasets() -> dict[str, pd.DataFrame]:
+def _queries_for_schema(schema_name: str) -> dict[str, str]:
+    if schema_name == SCHEMA:
+        return _DATASET_QUERIES
+    if UPLOAD_SCHEMA_PATTERN.fullmatch(schema_name) is None:
+        raise DatasetVersionError("The saved dataset points to an invalid schema.")
+    quoted_schema = f'"{schema_name}"'
+    return {
+        name: query.replace(f"{SCHEMA}.", f"{quoted_schema}.")
+        for name, query in _DATASET_QUERIES.items()
+    }
+
+
+def load_postgres_datasets(
+    version_id: str | None = None,
+) -> dict[str, pd.DataFrame]:
     """Load the six source tables from PostgreSQL using a read-only connection.
 
     The returned frames follow the same input contract as ``load_raw_datasets``
     so the existing validation and preprocessing pipeline can be reused.
+    ``version_id`` selects an immutable saved snapshot; omitted versions use
+    the original project snapshot for backward compatibility.
     """
     with open_readonly_connection() as connection:
+        schema_name = resolve_dataset_schema(connection, version_id)
+        queries = _queries_for_schema(schema_name)
         datasets = {
             dataset_name: pd.read_sql_query(query, connection)
-            for dataset_name, query in _DATASET_QUERIES.items()
+            for dataset_name, query in queries.items()
         }
 
     for dataset_name, columns in DATE_COLUMNS.items():
