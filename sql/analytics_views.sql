@@ -1,4 +1,4 @@
--- Reusable, train-only business analytics for Power BI and SQL consumers.
+-- Reusable, train-only business analytics for SQL and reporting consumers.
 -- All views preserve their documented grain and are descriptive, not causal.
 BEGIN;
 

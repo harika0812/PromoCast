@@ -1,4 +1,6 @@
 pandas>=2.2,<4
 plotly>=5.18,<8
+lightgbm>=4.0,<5
 psycopg2-binary>=2.9,<3
 python-dotenv>=1.0,<2
+streamlit>=1.52,<2

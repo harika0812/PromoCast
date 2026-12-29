@@ -90,6 +90,171 @@ features; event metadata does not establish whether an event was actively
 observed. Categorical store and family columns are preserved without
 full-dataset encoding; fit any encoder using training data only.
 
+## Demand forecasting and validation
+
+The reproducible model comparison is in `src/forecasting/models.py`. Run it
+from the project root after installing `requirements.txt`:
+
+```powershell
+python scripts\run_forecast_backtest.py
+```
+
+The script inspects the actual CSV date ranges, checks that the test dates are
+continuous and start immediately after training, and uses that test horizon
+for a fixed-origin chronological holdout at the end of training. It verifies
+that every validation date includes the full store/family grid. The three
+comparisons are:
+
+- **Seasonal naive:** reuse each series' most recent observed sales for the
+  corresponding weekday.
+- **Holt-Winters:** per-series additive weekly seasonality and damped additive
+  trend, updated on `log1p(sales)` with fixed documented smoothing values.
+  Calendar gaps remain missing observations; they are not replaced with zeros.
+- **LightGBM:** one global regressor across store/family rows, trained on
+  `log1p(sales)` and the existing calendar, promotion, holiday, store/family,
+  lag, and rolling features. It forecasts recursively: each validation day's
+  lag features use earlier predictions, never actual validation sales.
+
+All models are evaluated on the same holdout using MAE, RMSE, and RMSLE.
+`group_metrics.csv` reports store- and family-level scores. Results and
+artifacts are written under the Git-ignored `artifacts\forecasting\` directory:
+validation predictions, aggregate and group metrics, run metadata, the
+LightGBM model and its feature/category metadata, per-series Holt-Winters
+states, and seasonal-naive weekday state. Group metrics include store, family,
+and store/family. The metadata names the lowest-RMSLE validation model.
+
+Verified run on the downloaded CSVs (100 LightGBM boosting rounds; fixed
+Holt-Winters smoothing values above):
+
+| Model | MAE | RMSE | RMSLE |
+| --- | ---: | ---: | ---: |
+| LightGBM | 78.455462 | 274.332425 | 0.466996 |
+| Holt-Winters | 89.442682 | 326.718769 | 0.523569 |
+| Seasonal naive | 96.535391 | 348.381746 | 0.617040 |
+
+This fixed-origin validation used 2017-07-31 through 2017-08-15 (16 days),
+with 28,512 observations per model. LightGBM had the lowest overall RMSLE on
+this holdout; this is validation evidence, not a claim about unseen test
+labels or future periods. The saved group results cover all 54 stores, 33
+families, and 1,782 store/family combinations for each model. By group, the
+median RMSLE and number of groups with the lowest RMSLE were:
+
+| Grouping | LightGBM median / wins | Holt-Winters median / wins | Seasonal naive median / wins |
+| --- | ---: | ---: | ---: |
+| Store (54) | 0.442617 / 50 | 0.481153 / 4 | 0.572633 / 0 |
+| Family (33) | 0.365156 / 25 | 0.458077 / 8 | 0.514079 / 0 |
+| Store/family (1,782) | 0.327774 / 964 | 0.326105 / 654 | 0.386632 / 164 |
+
+For group-by-group actual-versus-predicted analysis and business interpretation,
+run the saved-result evaluation script:
+
+```powershell
+python scripts\evaluate_forecasts.py
+```
+
+It writes interactive Plotly comparisons and group win/improvement tables
+under `artifacts\forecasting\evaluation\`. The forecast-origin audit, baseline
+win counts, aggregate bias, family examples, business implications, and
+availability assumptions are documented in
+[docs/forecast_evaluation.md](./docs/forecast_evaluation.md).
+
+The holdout is one fixed origin and one horizon, so its score is not a
+confidence interval and does not establish performance across every season.
+The evaluation uses only source-known promotion, mapped-event, and store
+attributes; transaction and future oil values are excluded. Holidays are
+assumed available as published in the supplied event file. LightGBM uses a
+small fixed configuration rather than an expensive grid search. Model results
+are specific to this one holdout and these configured smoothing/model
+parameters. Group-level winners vary, as shown above; the full metrics are
+available in `artifacts\forecasting\backtest\group_metrics.csv`. The supplied
+competition test labels are unavailable, so no test-set accuracy is reported.
+
+For a seasonal robustness check across several fixed origins, run:
+
+```powershell
+python scripts\run_multi_origin_backtest.py
+```
+
+By default this compares eight 16-day windows spanning the four seasonal
+positions in both 2015 and 2016, using the same model settings. Results include
+per-origin metrics, average/median scores, wins against seasonal naive,
+portfolio-volume bias, all predictions, and the 25 largest absolute errors
+for each model and origin with promotion/holiday context. Outputs are saved
+under the ignored `artifacts\forecasting\multi_origin\` directory. These remain
+historical simulations, with supplied future promotions and mapped events
+assumed known.
+The app's **Model Reliability** page visualizes the latest saved run's
+per-origin RMSLE, portfolio-volume bias, and largest-error review rows.
+
+To break down LightGBM's bias by store, product family, weekday, promotion,
+holiday, sales level, and forecast lead—and test historical corrections without
+using an evaluation window's actuals to adjust that same window—run:
+
+```powershell
+python scripts\evaluate_lightgbm_bias.py
+```
+
+It estimates fixed corrections from four earlier 2014 calibration windows and
+also evaluates sequential offsets based only on previously completed windows.
+The output is saved under `artifacts\forecasting\bias_analysis\`; no correction
+is automatically applied to the dashboard forecast.
+
+## Streamlit retail intelligence app
+
+The local app in `streamlit_app.py` includes retail analysis pages for Business
+Overview, Sales & Product Analysis, Store Performance, Promotion & Holiday
+Insights, 16-Day Demand Planning, and Sales Highlights, plus Historical
+Forecast Replay and Model Reliability. Sales pages share a date-range filter
+and provide relevant store, city, format, or product-family filters. Overview
+and analysis figures are calculated from the selected CSV or PostgreSQL
+snapshot. The demand-planning page separates recorded sales from a sales
+estimate; the estimate is not an observed result, and its displayed dates are
+historical because the test file has no sales values.
+
+By default, the app reads and validates the six local CSVs, then aggregates
+them in memory. It can optionally read dashboard sales data from the imported
+PostgreSQL v2 schema; the forecast still comes from local saved artifacts. The
+app does not modify the original source files. Promotion and holiday
+comparisons show sales alongside source-file records; they do not establish
+that a promotion or holiday caused a sales change.
+
+From the project root, install the runtime dependencies and create or refresh
+the forecast CSV:
+
+```powershell
+python -m pip install -r requirements.txt
+python scripts\run_saved_model_forecast.py
+python -m streamlit run streamlit_app.py
+```
+
+If the saved estimate is missing or needs updating, first run
+`python scripts\run_forecast_backtest.py`, then
+`python scripts\run_saved_model_forecast.py`. The app and estimate generator use
+the ignored `artifacts\forecasting\` files. The estimate shown is the historical
+Kaggle period, 2017-08-16 through 2017-08-31, not a live forecast; the test file
+does not contain sales values for those dates. Use **Reload sales data** after
+replacing local CSVs, or **Refresh sales estimate** to recreate the estimate.
+Neither action rewrites the original CSV files.
+
+### Historical forecast replay
+
+To demonstrate repeated forecasting with the available historical snapshot,
+run a replay from a chosen training-data date:
+
+```powershell
+python scripts\run_historical_replay.py --origin-date 2017-06-30 --horizon-days 16
+```
+
+The replay uses sales through the origin date, forecasts the following days
+recursively, and scores predictions against sales observed later in the
+historical file. It writes predictions, aggregate/group metrics, and metadata
+to a uniquely named folder under
+`artifacts\forecasting\historical_replay\`. The **Historical Forecast Replay**
+dashboard page displays the latest saved run. This is a historical simulation,
+not live data; future promotions and mapped holiday records in the source are
+assumed known at the simulated origin. The default origin is 2017-07-15 with a
+16-day horizon.
+
 ## CSV-to-PostgreSQL ingestion
 
 The loader in `src/data/postgres_ingestion.py` imports the six original CSVs
@@ -132,7 +297,7 @@ The EDA notebook uses this separate test URL through
 `open_validation_readonly_connection`; it never falls back to
 `PROMOCAST_DATABASE_URL`.
 
-## SQL analytics and Power BI
+## SQL analytics
 
 `sql/analytics_views.sql` defines ten reusable, train-only views in the
 `promocast_analytics` schema. Their grains are documented in the SQL comments:
@@ -146,9 +311,9 @@ and family rankings, trends, promotions, holiday/event comparisons, store
 variability, and transaction-sales relationships. Promotion and event
 comparisons are descriptive, not causal; unusual-store ranks are review aids,
 not automatic outlier labels. The views were validated against the disposable
-database, not installed on the live database. For Power BI, connect to the
-approved PostgreSQL instance and select the `promocast_analytics` views using
-a dedicated read-only reporting role.
+database, not installed on the live database. Reporting tools should select
+the `promocast_analytics` views through an approved PostgreSQL instance and a
+dedicated read-only reporting role.
 
 ## Exploratory data analysis and business insights
 
@@ -229,5 +394,15 @@ print(database_info)
 ```
 
 The result contains database, user, schema, and server-version metadata only;
-connection credentials are never included. Install runtime dependencies with
+connection credentials are never included. In the Streamlit app, select
+**PostgreSQL** in the sidebar and click **Test PostgreSQL connection** to
+confirm connectivity. This checks the connection only; it does not confirm
+that the v2 schema is loaded. Install runtime dependencies with
 `python -m pip install -r requirements.txt`.
+
+The Streamlit dashboard defaults to reading the CSV files. After the v2 schema
+has been created and populated using the documented import process, choose
+**PostgreSQL** under **Sales data source** in the sidebar to read the sales
+tables through a read-only connection. This selection affects dashboard
+analytics only; the displayed forecast still comes from the local saved
+forecast artifact. No schema creation or CSV import happens when the app starts.

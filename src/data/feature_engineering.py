@@ -72,11 +72,11 @@ def build_sales_features(frame: pd.DataFrame) -> pd.DataFrame:
 
     dates = features["date"]
     features["day"] = dates.dt.day.astype("int8")
-    features["day_of_week"] = dates.dt.dayofweek.astype("int8")
+    features["day_of_week"] = dates.dt.day_of_week.astype("int8")
     features["week"] = dates.dt.isocalendar().week.astype("int16")
     features["month"] = dates.dt.month.astype("int8")
     features["year"] = dates.dt.year.astype("int16")
-    features["is_weekend"] = dates.dt.dayofweek.ge(5)
+    features["is_weekend"] = dates.dt.day_of_week.ge(5)
 
     sales_by_date = features.set_index([*SERIES_KEYS, "date"])["sales"]
     for lag in SALES_LAGS:

@@ -26,6 +26,7 @@ from .postgres_ingestion import (
     import_csv_datasets,
     import_csvs_from_environment,
 )
+from .postgres_read import load_postgres_datasets
 from .validation import (
     JoinAudit,
     build_data_quality_summary,
@@ -56,6 +57,7 @@ __all__ = [
     "import_csvs_from_environment",
     "left_join_many_to_one",
     "load_and_prepare",
+    "load_postgres_datasets",
     "load_raw_datasets",
     "prepare_forecasting_data",
     "sales_outlier_review_flags",
