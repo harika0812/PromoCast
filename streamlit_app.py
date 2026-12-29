@@ -52,8 +52,8 @@ PAGES = [
     "Promotion & Holiday Insights",
     "16-Day Demand Planning",
     "Sales Highlights",
-    "Historical Forecast Replay",
-    "Model Reliability",
+    "Past Forecast Review",
+    "Forecast Accuracy",
 ]
 
 
@@ -1257,8 +1257,7 @@ def _render_historical_replay() -> None:
     )
     if replay is None:
         st.info(
-            "No replay results yet. From the project root, run "
-            "`python scripts\\run_historical_replay.py`."
+            "Past forecast review reports are not available yet."
         )
         return
 
@@ -1271,9 +1270,9 @@ def _render_historical_replay() -> None:
     metric_columns = st.columns(3)
     metric_order = ("lightgbm", "holt_winters", "seasonal_naive")
     metric_labels = {
-        "lightgbm": "LightGBM RMSLE",
-        "holt_winters": "Holt-Winters RMSLE",
-        "seasonal_naive": "Seasonal naive RMSLE",
+        "lightgbm": "Primary forecast error",
+        "holt_winters": "Trend forecast error",
+        "seasonal_naive": "Baseline forecast error",
     }
     for column, model_name in zip(metric_columns, metric_order):
         metric_row = metrics.loc[metrics["model"].eq(model_name)]
@@ -1331,13 +1330,12 @@ def _render_model_reliability() -> None:
         str(ARTIFACT_ROOT / "multi_origin")
     )
     st.caption(
-        "Compare model errors and total-sales bias across separate historical "
-        "forecast origins. These backtests use historical data, not live sales."
+        "Review how accurately past demand estimates matched actual sales "
+        "across several planning periods."
     )
     if result is None:
         st.info(
-            "No multi-origin results yet. From the project root, run "
-            "`python scripts\\run_multi_origin_backtest.py`."
+            "Past forecast accuracy reports are not available yet."
         )
         return
 
@@ -1345,18 +1343,17 @@ def _render_model_reliability() -> None:
     st.caption(
         f"{len(metadata['origin_dates'])} origins · "
         f"{metadata['horizon_days']}-day horizon · "
-        f"LightGBM rounds: {metadata['lgbm_estimators']} · "
-        "seasonal naive is the baseline."
+        "Historical demand comparisons."
     )
     st.dataframe(
         summary.rename(
             columns={
                 "model": "Model",
-                "mean_mae": "Mean MAE",
-                "mean_rmse": "Mean RMSE",
-                "mean_rmsle": "Mean RMSLE",
-                "origins_better_than_seasonal_naive": "Origins beating baseline",
-                "best_rmsle_origins": "Best RMSLE origins",
+                "mean_mae": "Average absolute error",
+                "mean_rmse": "Typical larger error",
+                "mean_rmsle": "Average forecast error",
+                "origins_better_than_seasonal_naive": "Planning periods beating baseline",
+                "best_rmsle_origins": "Planning periods with lowest error",
             }
         ),
         hide_index=True,
@@ -1370,11 +1367,11 @@ def _render_model_reliability() -> None:
         color="model",
         markers=True,
         template="plotly_white",
-        title="RMSLE at each historical forecast origin",
+        title="Forecast error at each historical planning period",
     )
     metric_chart.update_layout(
         xaxis_title="Forecast origin",
-        yaxis_title="RMSLE (lower is better)",
+        yaxis_title="Forecast error (lower is better)",
         legend_title="",
     )
     st.plotly_chart(metric_chart, width="stretch")
@@ -1386,17 +1383,17 @@ def _render_model_reliability() -> None:
         color="model",
         barmode="group",
         template="plotly_white",
-        title="Forecast total-volume bias by origin",
+        title="Forecast total-volume bias by planning period",
     )
     bias_chart.add_hline(y=0, line_dash="dash", line_color="gray")
     bias_chart.update_layout(
-        xaxis_title="Forecast origin",
+        xaxis_title="Planning period",
         yaxis_title="Forecast bias (% of actual; negative is underforecast)",
         legend_title="",
     )
     st.plotly_chart(bias_chart, width="stretch")
 
-    st.subheader("Largest store/family errors")
+    st.subheader("Largest store and product errors")
     display_columns = [
         "origin_date",
         "date",
@@ -1415,9 +1412,8 @@ def _render_model_reliability() -> None:
         width="stretch",
     )
     st.caption(
-        "Large errors are review signals, not proof of bad data or of a "
-        "promotion/holiday effect. The available source does not establish "
-        "whether every future covariate was known at each historical origin."
+        "Large errors are review signals, not proof of incorrect data or a "
+        "promotion/holiday effect."
     )
 
 
@@ -1484,201 +1480,46 @@ def main() -> None:
     )
 
     st.sidebar.title("PromoCast")
-    st.sidebar.caption("Retail analytics data source")
-    local_csv_bundle_available = all(
-        (RAW_DATA_DIR / filename).is_file()
-        for filename in DATASET_FILES.values()
-    )
-    default_data_source_index = (
-        0 if local_csv_bundle_available else int(database_url_configured())
-    )
-    data_source = st.sidebar.radio(
-        "Sales data source",
-        ("CSV files", "PostgreSQL"),
-        index=default_data_source_index,
-        key="sales_data_source",
-    )
-    if data_source == "PostgreSQL" and st.sidebar.button(
-        "Test PostgreSQL connection"
-    ):
-        try:
-            database_info = verify_database_connection()
-        except DatabaseConfigurationError as error:
-            st.sidebar.error(str(error))
-        except psycopg2.Error:
-            st.sidebar.error(
-                "Could not connect to PostgreSQL. Check that the server is "
-                "running and PROMOCAST_DATABASE_URL targets the intended database."
-            )
-        else:
-            st.sidebar.success(
-                f"Connected to {database_info.database} "
-                f"(schema: {database_info.schema or 'none'})."
-            )
+    st.sidebar.caption("Retail performance and demand planning")
 
-    selected_postgres_version_id: str | None = None
-    if data_source == "PostgreSQL":
-        try:
-            dataset_versions = list_postgres_dataset_versions()
-        except DatabaseConfigurationError as error:
-            st.sidebar.error(str(error))
-            st.stop()
-        except psycopg2.Error as error:
-            st.sidebar.error(
-                "Could not list saved PostgreSQL data versions. "
-                f"Details: {str(error).splitlines()[0]}"
-            )
-            st.stop()
-
-        if not dataset_versions:
-            st.sidebar.error("No saved PostgreSQL dataset versions are available.")
-            st.stop()
-        version_labels = {
-            version.version_id: version.display_label
-            for version in dataset_versions
-        }
-        version_ids = list(version_labels)
-        if st.session_state.get("postgres_dataset_version_id") not in version_ids:
-            st.session_state["postgres_dataset_version_id"] = version_ids[0]
-        selected_postgres_version_id = st.sidebar.selectbox(
-            "Saved sales data version",
-            version_ids,
-            format_func=version_labels.__getitem__,
-            key="postgres_dataset_version_id",
-        )
-
-        saved_upload_message = st.session_state.pop(
-            "postgres_upload_success_message",
-            None,
-        )
-        if saved_upload_message:
-            st.sidebar.success(saved_upload_message)
-
-        if not dataset_uploads_enabled():
-            st.sidebar.caption(
-                "Dataset uploads are disabled for this deployment."
-            )
-
-        with st.sidebar.expander("Upload a new dataset version"):
-            uploads_enabled = dataset_uploads_enabled()
-            if not uploads_enabled:
-                st.caption(
-                    "Enable PROMOCAST_ENABLE_UPLOADS only in a trusted deployment."
-                )
-            st.caption(
-                "Upload all six source CSVs. The data is checked before saving; "
-                "existing versions are retained. This changes dashboard data, "
-                "not the saved forecast model."
-            )
-            upload_generation = st.session_state.get(
-                "postgres_upload_generation",
-                0,
-            )
-            uploaded_files = st.file_uploader(
-                "Required CSV files",
-                type=["csv"],
-                accept_multiple_files=True,
-                key=f"postgres_dataset_upload_{upload_generation}",
-                disabled=not uploads_enabled,
-            )
-            uploaded_names = [Path(upload.name).name for upload in uploaded_files]
-            expected_names = set(DATASET_FILES.values())
-            if uploaded_files and set(uploaded_names) != expected_names:
-                missing_names = sorted(expected_names - set(uploaded_names))
-                unexpected_names = sorted(set(uploaded_names) - expected_names)
-                details = []
-                if missing_names:
-                    details.append("missing " + ", ".join(missing_names))
-                if unexpected_names:
-                    details.append("unexpected " + ", ".join(unexpected_names))
-                st.warning("Please select the full set of required files: " + "; ".join(details))
-            if st.button(
-                "Validate and save new version",
-                disabled=(
-                    not uploads_enabled
-                    or len(uploaded_names) != len(expected_names)
-                    or set(uploaded_names) != expected_names
-                ),
-                key="save_postgres_dataset_version",
-            ):
-                uploaded_payload = [
-                    (Path(upload.name).name, upload.getvalue())
-                    for upload in uploaded_files
-                ]
-                with st.spinner(
-                    "Checking the files and saving a separate PostgreSQL version..."
-                ):
-                    try:
-                        import_result = save_uploaded_dataset_version(uploaded_payload)
-                    except (DataValidationError, DatasetVersionError) as error:
-                        st.error(f"The uploaded data was not saved: {error}")
-                    except PostgresIngestionError as error:
-                        st.error(f"The uploaded data was not saved: {error}")
-                    except DatabaseConfigurationError as error:
-                        st.error(str(error))
-                    except psycopg2.Error as error:
-                        st.error(
-                            "PostgreSQL could not save this dataset version. "
-                            f"Details: {str(error).splitlines()[0]}"
-                        )
-                    else:
-                        version = import_result.version
-                        row_count = (
-                            import_result.import_report.source_row_counts["train"]
-                            + import_result.import_report.source_row_counts["test"]
-                        )
-                        st.session_state["postgres_dataset_version_id"] = (
-                            version.version_id
-                        )
-                        st.session_state["postgres_upload_generation"] = (
-                            upload_generation + 1
-                        )
-                        st.session_state["postgres_upload_success_message"] = (
-                            f"Saved {version.display_name} as a separate version "
-                            f"({row_count:,} sales rows). Previous versions were kept."
-                        )
-                        _load_postgres_dashboard_data.clear()
-                        st.rerun()
-
-    required_raw_files = [
-        RAW_DATA_DIR / name
-        for name in (
-            "train.csv",
-            "test.csv",
-            "stores.csv",
-            "oil.csv",
-            "holidays_events.csv",
-            "transactions.csv",
-        )
-    ]
-    missing_raw = [path.name for path in required_raw_files if not path.is_file()]
-    if data_source == "CSV files" and missing_raw:
+    try:
+        dataset_versions = list_postgres_dataset_versions()
+    except (DatabaseConfigurationError, psycopg2.Error):
         st.error(
-            "Some sales files are unavailable. Please ask the dashboard owner "
-            "to restore: " + ", ".join(missing_raw)
+            "Retail data is temporarily unavailable. Please try again shortly."
         )
         st.stop()
 
+    if not dataset_versions:
+        st.error("No retail reporting data is currently available.")
+        st.stop()
+    version_labels = {
+        version.version_id: version.display_label
+        for version in dataset_versions
+    }
+    version_ids = list(version_labels)
+    if st.session_state.get("postgres_dataset_version_id") not in version_ids:
+        st.session_state["postgres_dataset_version_id"] = version_ids[0]
+    selected_postgres_version_id = st.sidebar.selectbox(
+        "Reporting dataset",
+        version_ids,
+        format_func=version_labels.__getitem__,
+        key="postgres_dataset_version_id",
+    )
+
     with st.spinner("Loading sales summaries..."):
         try:
-            if data_source == "PostgreSQL":
-                if selected_postgres_version_id is None:
-                    st.error("Choose a saved PostgreSQL data version.")
-                    st.stop()
-                tables = _load_postgres_dashboard_data(
-                    selected_postgres_version_id
-                )
-            else:
-                tables = _load_dashboard_data(str(RAW_DATA_DIR))
+            if selected_postgres_version_id is None:
+                st.error("Choose a reporting dataset.")
+                st.stop()
+            tables = _load_postgres_dashboard_data(
+                selected_postgres_version_id
+            )
         except DatabaseConfigurationError as error:
-            st.error(str(error))
+            st.error("Retail data is temporarily unavailable. Please try again shortly.")
             st.stop()
         except psycopg2.Error as error:
-            detail = str(error).splitlines()[0]
-            st.error(
-                "PostgreSQL could not load dashboard data. Check the connection "
-                f"and that the v2 schema is imported. Details: {detail}"
-            )
+            st.error("Retail data could not be loaded. Please try again shortly.")
             st.stop()
 
     required_artifacts = [
@@ -1687,10 +1528,7 @@ def main() -> None:
     ]
     missing_artifacts = [path for path in required_artifacts if not path.is_file()]
     if missing_artifacts:
-        st.error(
-            "The sales estimate is unavailable. Please ask the dashboard owner "
-            "to refresh it."
-        )
+        st.error("The demand estimate is temporarily unavailable.")
         st.stop()
     forecast, metadata = _load_forecasts(str(ARTIFACT_ROOT))
     required_forecast_columns = {
@@ -1705,7 +1543,7 @@ def main() -> None:
         or "actual" in forecast.columns
         or not required_forecast_columns.issubset(forecast.columns)
     ):
-        st.error("The sales estimate is incomplete. Please ask the dashboard owner.")
+        st.error("The demand estimate is incomplete and cannot be displayed.")
         st.stop()
 
     summary = tables["summary"]
@@ -1737,35 +1575,13 @@ def main() -> None:
         start_date = end_date = selected_dates
     else:
         start_date, end_date = date_min, date_max
-    if st.sidebar.button("Reload sales data"):
-        if data_source == "PostgreSQL":
-            _load_postgres_dashboard_data.clear()
-        else:
-            _load_dashboard_data.clear()
-        st.rerun()
-    if data_source == "PostgreSQL":
-        st.sidebar.caption("Switch to CSV files to refresh the local estimate.")
-    elif st.sidebar.button("Refresh sales estimate"):
-        with st.spinner("Updating the sales estimate from available data..."):
-            history, known_future = load_forecast_inputs(RAW_DATA_DIR)
-            refreshed_forecast = forecast_with_saved_models(
-                history,
-                known_future,
-                ARTIFACT_ROOT,
-            )
-            refreshed_forecast.to_csv(
-                ARTIFACT_ROOT / "future_forecasts.csv",
-                index=False,
-            )
-            _load_forecasts.clear()
+    if st.sidebar.button("Refresh dashboard"):
+        _load_postgres_dashboard_data.clear()
         st.rerun()
 
     st.sidebar.divider()
     st.sidebar.caption(
-        "Forecast estimate is loaded from the local saved artifact."
-    )
-    st.sidebar.caption(
-        f"Source period: {summary['training_start']}–{summary['training_end']} · "
+        f"Reporting period: {summary['training_start']}–{summary['training_end']} · "
         f"{summary['store_count']} stores · {summary['family_count']} families"
     )
 
@@ -1788,9 +1604,9 @@ def main() -> None:
         _render_promotion_holidays(tables, start_date, end_date)
     elif selected_page == "16-Day Demand Planning":
         _render_demand_planning(tables, forecast, metadata)
-    elif selected_page == "Historical Forecast Replay":
+    elif selected_page == "Past Forecast Review":
         _render_historical_replay()
-    elif selected_page == "Model Reliability":
+    elif selected_page == "Forecast Accuracy":
         _render_model_reliability()
     else:
         st.caption(f"Sales records from {start_date} through {end_date}.")
