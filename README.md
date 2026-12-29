@@ -1,5 +1,31 @@
 # PromoCast
 
+Retail sales forecasting and analytics for the Kaggle [Store Sales - Time Series Forecasting](https://www.kaggle.com/competitions/store-sales-time-series-forecasting) data (an Ecuadorian store chain: 54 stores, 33 product families, about 3 million daily sales rows). It covers the whole workflow: a validated data pipeline, leakage-safe features, forecasting models with backtests, a PostgreSQL and SQL analytics layer, and a Streamlit dashboard.
+
+## Highlights
+
+- **Validated data pipeline:** reads six CSVs, checks every join, keeps all sales rows and never rewrites the source files.
+- **No data leakage:** lag and rolling features use only past sales, and oil prices use only the previous day's value.
+- **Three models compared** on a 16-day holdout. LightGBM scored best (RMSLE 0.467), ahead of Holt-Winters (0.524) and seasonal naive (0.617).
+- **Robustness checks:** multi-origin backtests across seasons, historical forecast replay, and a bias analysis of the LightGBM forecasts.
+- **PostgreSQL and SQL analytics:** a guarded CSV-to-PostgreSQL loader with row-count reconciliation, plus ten reusable analytics views.
+- **Streamlit retail intelligence app:** business overview, sales and product analysis, store performance, promotion and holiday insights, 16-day demand planning, forecast replay and model reliability.
+- **Tested:** a pytest suite covers the pipeline, features, forecasting, evaluation and database code.
+
+**Tech:** Python, pandas, LightGBM, Plotly, Streamlit, PostgreSQL, SQL, pytest, Jupyter.
+
+## Quick start
+
+```powershell
+python -m pip install -r requirements.txt
+# put the six Kaggle CSVs in data\raw\ (see below), then:
+python scripts\run_forecast_backtest.py
+python scripts\run_saved_model_forecast.py
+python -m streamlit run streamlit_app.py
+```
+
+The sections below explain each part in detail.
+
 ## Store Sales dataset
 
 This project uses the [Store Sales - Time Series Forecasting](https://www.kaggle.com/competitions/store-sales-time-series-forecasting) Kaggle competition dataset.
