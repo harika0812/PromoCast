@@ -236,6 +236,10 @@ and analysis figures are calculated from the selected CSV or PostgreSQL
 snapshot. The demand-planning page separates recorded sales from a sales
 estimate; the estimate is not an observed result, and its displayed dates are
 historical because the test file has no sales values.
+The demand-planning page also summarizes the selected model's saved
+multi-period historical results. These portfolio-level backtests provide
+context about past error, not a confidence interval or a guarantee for a
+specific store or product family; daily estimates remain point forecasts.
 
 By default, the app reads and validates the six local CSVs, then aggregates
 them in memory. It can optionally read dashboard sales data from a selected

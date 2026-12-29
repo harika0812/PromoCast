@@ -874,6 +874,130 @@ def _filter_forecast_scope(
     return selected
 
 
+def _historical_model_reliability(
+    origin_metrics: pd.DataFrame,
+    portfolio_totals: pd.DataFrame,
+    model: str,
+) -> pd.DataFrame:
+    model_metrics = origin_metrics.loc[
+        origin_metrics["model"].eq(model),
+        ["origin_date", "model", "rmsle"],
+    ]
+    model_totals = portfolio_totals.loc[
+        portfolio_totals["model"].eq(model),
+        ["origin_date", "model", "forecast_total", "actual_total", "bias_percent"],
+    ]
+    if model_metrics.empty or model_totals.empty:
+        return pd.DataFrame()
+    return (
+        model_metrics.merge(
+            model_totals,
+            on=["origin_date", "model"],
+            how="inner",
+            validate="one_to_one",
+        )
+        .sort_values("origin_date")
+        .reset_index(drop=True)
+    )
+
+
+def _render_demand_model_reliability(model: str) -> None:
+    st.subheader("What past tests say about this estimate")
+    saved_results = _load_latest_multi_origin_results(
+        str(ARTIFACT_ROOT / "multi_origin")
+    )
+    if saved_results is None:
+        st.info(
+            "Multi-period test results are not available. This is a point "
+            "estimate; PromoCast has not calculated a reliable prediction range."
+        )
+        return
+
+    _, origin_metrics, portfolio_totals, _, run_metadata = saved_results
+    reliability = _historical_model_reliability(
+        origin_metrics,
+        portfolio_totals,
+        model,
+    )
+    if reliability.empty:
+        st.info(
+            f"No multi-period test results are available for {model}. "
+            "This is a point estimate; no reliable prediction range is available."
+        )
+        return
+
+    window_count = len(reliability)
+    horizon_days = run_metadata.get("horizon_days")
+    horizon_label = (
+        f"{horizon_days}-day " if isinstance(horizon_days, int) else ""
+    )
+    average_rmsle = float(reliability["rmsle"].mean())
+    metric_columns = st.columns(2)
+    metric_columns[0].metric(
+        "Historical test windows",
+        str(window_count),
+    )
+    metric_columns[1].metric(
+        "Average backtest RMSLE",
+        f"{average_rmsle:.3f}",
+        help="A historical error score; lower is better. It is not a percentage or a confidence range.",
+    )
+
+    bias = reliability["bias_percent"].astype(float)
+    underforecast = bias.loc[bias.lt(0)]
+    if not underforecast.empty:
+        shortfalls = -underforecast
+        st.warning(
+            f"In {len(underforecast)} of {window_count} past {horizon_label}tests, "
+            "the model's total sales estimate was below actual sales. The "
+            f"shortfall in those periods ranged from {shortfalls.min():.1f}% "
+            f"to {shortfalls.max():.1f}% of actual sales."
+        )
+    else:
+        st.info(
+            f"The model did not underforecast total sales in these "
+            f"{window_count} past {horizon_label}tests."
+        )
+    st.caption(
+        "These are portfolio-level historical results, not a prediction range "
+        "for the selected store or product family. Daily values are point "
+        "estimates; no calibrated confidence interval is available, and no "
+        "blanket adjustment has been applied."
+    )
+
+    with st.expander("View past portfolio results"):
+        result_table = reliability.loc[
+            :,
+            [
+                "origin_date",
+                "forecast_total",
+                "actual_total",
+                "bias_percent",
+                "rmsle",
+            ],
+        ].rename(
+            columns={
+                "origin_date": "Forecast origin",
+                "forecast_total": "Forecast sales (USD)",
+                "actual_total": "Actual sales (USD)",
+                "bias_percent": "Difference vs actual",
+                "rmsle": "RMSLE",
+            }
+        )
+        st.dataframe(
+            result_table.style.format(
+                {
+                    "Forecast sales (USD)": "${:,.0f}",
+                    "Actual sales (USD)": "${:,.0f}",
+                    "Difference vs actual": "{:+.1f}%",
+                    "RMSLE": "{:.3f}",
+                }
+            ),
+            hide_index=True,
+            width="stretch",
+        )
+
+
 def _render_demand_planning(
     tables: dict[str, Any],
     forecast: pd.DataFrame,
@@ -897,6 +1021,7 @@ def _render_demand_planning(
         "a past period in the downloaded files. Sales for those dates are not "
         "included, so the estimate is not an observed result."
     )
+    _render_demand_model_reliability(forecast_model)
     stores = sorted(forecast["store_nbr"].dropna().unique().tolist())
     families = sorted(forecast["family"].dropna().unique().tolist())
     controls = st.columns(2)
