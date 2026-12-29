@@ -1,5 +1,7 @@
 # PromoCast
 
+**Live demo:** https://promocast-z2eme7gh2naa8w25cuzzzj.streamlit.app/
+
 Retail sales forecasting and analytics for the Kaggle [Store Sales - Time Series Forecasting](https://www.kaggle.com/competitions/store-sales-time-series-forecasting) data (an Ecuadorian store chain: 54 stores, 33 product families, about 3 million daily sales rows). It covers the whole workflow: a validated data pipeline, leakage-safe features, forecasting models with backtests, a PostgreSQL and SQL analytics layer, and a Streamlit dashboard.
 
 ## Highlights
