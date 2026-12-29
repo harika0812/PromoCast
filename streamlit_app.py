@@ -34,6 +34,7 @@ from src.data.preprocessing import (  # noqa: E402
 from src.database import (  # noqa: E402
     DatabaseConfigurationError,
     database_url_configured,
+    dataset_uploads_enabled,
     verify_database_connection,
 )
 from src.data.postgres_ingestion import PostgresIngestionError  # noqa: E402
@@ -1553,7 +1554,17 @@ def main() -> None:
         if saved_upload_message:
             st.sidebar.success(saved_upload_message)
 
+        if not dataset_uploads_enabled():
+            st.sidebar.caption(
+                "Dataset uploads are disabled for this deployment."
+            )
+
         with st.sidebar.expander("Upload a new dataset version"):
+            uploads_enabled = dataset_uploads_enabled()
+            if not uploads_enabled:
+                st.caption(
+                    "Enable PROMOCAST_ENABLE_UPLOADS only in a trusted deployment."
+                )
             st.caption(
                 "Upload all six source CSVs. The data is checked before saving; "
                 "existing versions are retained. This changes dashboard data, "
@@ -1568,6 +1579,7 @@ def main() -> None:
                 type=["csv"],
                 accept_multiple_files=True,
                 key=f"postgres_dataset_upload_{upload_generation}",
+                disabled=not uploads_enabled,
             )
             uploaded_names = [Path(upload.name).name for upload in uploaded_files]
             expected_names = set(DATASET_FILES.values())
@@ -1583,7 +1595,8 @@ def main() -> None:
             if st.button(
                 "Validate and save new version",
                 disabled=(
-                    len(uploaded_names) != len(expected_names)
+                    not uploads_enabled
+                    or len(uploaded_names) != len(expected_names)
                     or set(uploaded_names) != expected_names
                 ),
                 key="save_postgres_dataset_version",

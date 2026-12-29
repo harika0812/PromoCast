@@ -105,11 +105,12 @@ def test_streamlit_secret_is_used_when_no_environment_or_env_file_url_exists(
     tmp_path: Path,
 ) -> None:
     monkeypatch.delenv("PROMOCAST_DATABASE_URL", raising=False)
+    monkeypatch.delenv("PROMOCAST_DATABASE_POOL_URL", raising=False)
     monkeypatch.setattr(database_connection, "PROJECT_ROOT", tmp_path)
     monkeypatch.setattr(
         database_connection,
-        "_streamlit_database_url",
-        lambda: "postgresql://streamlit-value",
+        "_streamlit_secret",
+        lambda name: "postgresql://streamlit-value",
     )
 
     assert database_connection._database_url() == "postgresql://streamlit-value"
@@ -120,10 +121,45 @@ def test_database_url_configured_does_not_expose_or_require_connection(
     tmp_path: Path,
 ) -> None:
     monkeypatch.delenv("PROMOCAST_DATABASE_URL", raising=False)
+    monkeypatch.delenv("PROMOCAST_DATABASE_POOL_URL", raising=False)
     monkeypatch.setattr(database_connection, "PROJECT_ROOT", tmp_path)
-    monkeypatch.setattr(database_connection, "_streamlit_database_url", lambda: None)
+    monkeypatch.setattr(database_connection, "_streamlit_secret", lambda name: None)
 
     assert not database_connection.database_url_configured()
+
+
+def test_database_url_prefers_pooled_url_and_write_url_uses_direct(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    monkeypatch.setattr(database_connection, "PROJECT_ROOT", tmp_path)
+    monkeypatch.setenv(
+        "PROMOCAST_DATABASE_POOL_URL",
+        "postgresql://pooler.example/promocast",
+    )
+    monkeypatch.setenv(
+        "PROMOCAST_DATABASE_DIRECT_URL",
+        "postgresql://direct.example/promocast",
+    )
+
+    assert database_connection._database_url().startswith("postgresql://pooler")
+    assert database_connection._write_database_url().startswith(
+        "postgresql://direct"
+    )
+
+
+def test_dataset_uploads_are_disabled_unless_explicitly_enabled(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    monkeypatch.setattr(database_connection, "PROJECT_ROOT", tmp_path)
+    monkeypatch.delenv("PROMOCAST_ENABLE_UPLOADS", raising=False)
+    monkeypatch.setattr(database_connection, "_streamlit_secret", lambda name: None)
+
+    assert not database_connection.dataset_uploads_enabled()
+
+    monkeypatch.setenv("PROMOCAST_ENABLE_UPLOADS", "true")
+    assert database_connection.dataset_uploads_enabled()
 
 
 def test_open_readonly_connection_uses_readonly_session_and_closes(

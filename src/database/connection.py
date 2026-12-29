@@ -14,6 +14,9 @@ from psycopg2.extensions import connection as PsycopgConnection
 
 
 DATABASE_URL_ENV = "PROMOCAST_DATABASE_URL"
+DATABASE_POOL_URL_ENV = "PROMOCAST_DATABASE_POOL_URL"
+DATABASE_DIRECT_URL_ENV = "PROMOCAST_DATABASE_DIRECT_URL"
+DATASET_UPLOADS_ENABLED_ENV = "PROMOCAST_ENABLE_UPLOADS"
 TEST_DATABASE_URL_ENV = "PROMOCAST_TEST_DATABASE_URL"
 VALIDATION_DATABASE_PREFIX = "promocast_schema_validation_"
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
@@ -33,30 +36,57 @@ class DatabaseInfo:
     server_version: str
 
 
-def _database_url() -> str:
-    """Read the URL from the process environment, Streamlit secrets, or .env."""
-    load_dotenv(PROJECT_ROOT / ".env", override=False)
-    database_url = os.environ.get(DATABASE_URL_ENV)
-    if not database_url:
-        database_url = _streamlit_database_url()
-    if not database_url:
-        raise DatabaseConfigurationError(
-            f"{DATABASE_URL_ENV} is not set. Configure it in the environment "
-            "or project-root .env file, or add it to Streamlit secrets."
-        )
-    return database_url
-
-
-def _streamlit_database_url() -> str | None:
-    """Read the PostgreSQL URL from Streamlit-hosted secrets when available."""
+def _streamlit_secret(name: str) -> str | None:
+    """Read a named Streamlit secret without requiring a secrets file locally."""
     import streamlit as st
     from streamlit.errors import StreamlitSecretNotFoundError
 
     try:
-        database_url = st.secrets.get(DATABASE_URL_ENV)
+        value = st.secrets.get(name)
     except StreamlitSecretNotFoundError:
         return None
-    return str(database_url) if database_url else None
+    return str(value) if value else None
+
+
+def _database_url() -> str:
+    """Read the pooled dashboard URL, falling back to the legacy app URL."""
+    load_dotenv(PROJECT_ROOT / ".env", override=False)
+    database_url = os.environ.get(DATABASE_POOL_URL_ENV)
+    if not database_url:
+        database_url = _streamlit_secret(DATABASE_POOL_URL_ENV)
+    if not database_url:
+        database_url = os.environ.get(DATABASE_URL_ENV)
+    if not database_url:
+        database_url = _streamlit_secret(DATABASE_URL_ENV)
+    if not database_url:
+        raise DatabaseConfigurationError(
+            f"{DATABASE_POOL_URL_ENV} or {DATABASE_URL_ENV} is not set. "
+            "Configure it in the environment or project-root .env file, or "
+            "add it to Streamlit secrets."
+        )
+    return database_url
+
+
+def _write_database_url() -> str:
+    """Read the direct database URL used for writes and migrations."""
+    load_dotenv(PROJECT_ROOT / ".env", override=False)
+    database_url = os.environ.get(DATABASE_DIRECT_URL_ENV)
+    if not database_url:
+        database_url = _streamlit_secret(DATABASE_DIRECT_URL_ENV)
+    if not database_url:
+        database_url = _database_url()
+    return database_url
+
+
+def dataset_uploads_enabled() -> bool:
+    """Return whether public dataset uploads are explicitly enabled."""
+    load_dotenv(PROJECT_ROOT / ".env", override=False)
+    value = os.environ.get(DATASET_UPLOADS_ENABLED_ENV)
+    if value is None:
+        value = _streamlit_secret(DATASET_UPLOADS_ENABLED_ENV)
+    if value is None:
+        return False
+    return str(value).strip().lower() in {"1", "true", "yes", "on"}
 
 
 def database_url_configured() -> bool:
@@ -130,7 +160,7 @@ def open_validation_readonly_connection() -> Generator[PsycopgConnection, None, 
 @contextmanager
 def open_write_connection() -> Generator[PsycopgConnection, None, None]:
     """Open a write-capable connection; callers must commit their transaction."""
-    connection = psycopg2.connect(_database_url(), connect_timeout=5)
+    connection = psycopg2.connect(_write_database_url(), connect_timeout=5)
     try:
         connection.set_session(readonly=False, autocommit=False)
         yield connection
