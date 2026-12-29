@@ -1,0 +1,22 @@
+{
+  "run_type": "multi_origin_historical_replay",
+  "is_live_data": false,
+  "data_source": "Kaggle Store Sales historical training CSV",
+  "origin_dates": [
+    "2015-02-15",
+    "2015-05-15",
+    "2015-08-15",
+    "2015-11-15",
+    "2016-02-15",
+    "2016-05-15",
+    "2016-08-15",
+    "2016-11-15"
+  ],
+  "horizon_days": 16,
+  "lgbm_estimators": 100,
+  "lgbm_jobs": 4,
+  "primary_metric": "RMSLE",
+  "comparison_baseline": "seasonal_naive",
+  "origin_model_rows": 24,
+  "assumption": "Historical promotions and mapped holiday records in each future window are treated as known at that simulated origin."
+}

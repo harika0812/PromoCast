@@ -1,5 +1,14 @@
 /data/
 /artifacts/
+!/artifacts/
+!/artifacts/forecasting/
+!/artifacts/forecasting/multi_origin/
+!/artifacts/forecasting/multi_origin/run_20261229T050820Z/
+!/artifacts/forecasting/multi_origin/run_20261229T050820Z/model_performance_summary.csv
+!/artifacts/forecasting/multi_origin/run_20261229T050820Z/origin_model_metrics.csv
+!/artifacts/forecasting/multi_origin/run_20261229T050820Z/portfolio_totals.csv
+!/artifacts/forecasting/multi_origin/run_20261229T050820Z/largest_errors_by_origin_model.csv
+!/artifacts/forecasting/multi_origin/run_20261229T050820Z/run_metadata.json
 .env
 .env.*
 !.env.example
